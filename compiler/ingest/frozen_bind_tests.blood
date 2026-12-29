@@ -1398,16 +1398,27 @@ test "fb_line_starts_into matches byte scan and reuses buffer across shorter inp
     fb_line_starts_into("hi", mut out)
     assert out == [0u64]
     if std.perf.steps() == 0u64 { assert out.cap() >= 200u64 }
-    let cases: Vec<str> = ["", "abc", "\n", "\n\n", "a\nb\nc\n", "a\r\nb\r\n", big]
+    let cases: Vec<str> = ["", "abc", "\n", "\n\n", "a\nb\nc\n", "a\r\nb\r\n", "\r", "a\rb\r\r\nc\n", big]
     for text in cases {
         let got = fb_line_starts(text)
         let into: Vec<u64> = []
         fb_line_starts_into(text, mut into)
         let want: Vec<u64> = [0u64]
         for i in 0..text.len {
-            if text.byte(i) == '\n' { want.push(i + 1u64) }
+            let lone_cr = text.byte(i) == '\r' && (i + 1 == text.len || text.byte(i + 1) != '\n')
+            if text.byte(i) == '\n' || lone_cr { want.push(i + 1u64) }
         }
         assert got == want && into == want
+    }
+}
+
+test "fb_line_col: lone CR and mixed breaks agree with diagnostic coordinates (#10986)" {
+    let text = "\u{FEFF}é\r\r\n日本\nx\r"
+    let starts = fb_line_starts(text)
+    assert starts == [0u64, 6u64, 8u64, 15u64, 17u64]
+    for i in 0..(text.len() + 2) {
+        let lc = blood.drive_core.byte_to_line_col(text, i)
+        assert fb_line_col(starts, text, i) == (lc.line.to_u32(), lc.col.to_u32())
     }
 }
 

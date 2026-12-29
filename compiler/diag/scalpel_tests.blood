@@ -697,22 +697,23 @@ test "scalpel: BiDi/separator escaping, bare CR span ends, attr/ns boundaries, a
     bidi_line.push_plain("ok\u{202e}evil")
     assert render_styled_lines([bidi_line], std.sys.ColorDepth.Mono) == "ok\\u{202e}evil\n"
 
-    // 2. hl_split_lines preserves mid-line bare CR at span ends, strips CRLF (incl. cross-span) and EOF CR.
+    // 2. Highlight rows match source rows for CR, CRLF (including cross-span), and EOF.
     let cr_gap = highlight_blood("let a = 1\rlet b = 2")
-    assert cr_gap.len() == 1u64
-    assert render_styled_lines(cr_gap, std.sys.ColorDepth.Mono) == "let a = 1\\rlet b = 2\n"
+    assert cr_gap.len() == 2u64
+    assert render_styled_lines(cr_gap, std.sys.ColorDepth.Mono) == "let a = 1\nlet b = 2\n"
     let cr_interp = highlight_blood("let s = \"hi\r$$x\"")
-    assert cr_interp.len() == 1u64
-    assert render_styled_lines(cr_interp, std.sys.ColorDepth.Mono).contains("hi\\r")
+    assert cr_interp.len() == 2u64
+    assert render_styled_lines(cr_interp, std.sys.ColorDepth.Mono).contains("hi\n")
     let cr_eof = highlight_blood("let a = 1\r")
-    assert cr_eof.len() == 1u64 && render_styled_lines(cr_eof, std.sys.ColorDepth.Mono) == "let a = 1\n"
+    assert cr_eof.len() == 2u64 && cr_eof[1].spans.is_empty()
     let crlf_split = hl_split_lines([
         StyledSpan { text: "a\r", style: Style.of(Role.Txt) },
+        StyledSpan { text: "", style: Style.of(Role.Txt) },
         StyledSpan { text: "\nb", style: Style.of(Role.Txt) },
     ])
     assert crlf_split.len() == 2u64 && render_styled_lines(crlf_split, std.sys.ColorDepth.Mono) == "a\nb\n"
     let cr_dbl = hl_split_lines([StyledSpan { text: "a\r\r\nb", style: Style.of(Role.Txt) }])
-    assert cr_dbl.len() == 2u64 && render_styled_lines(cr_dbl, std.sys.ColorDepth.Mono) == "a\\r\nb\n"
+    assert cr_dbl.len() == 3u64 && render_styled_lines(cr_dbl, std.sys.ColorDepth.Mono) == "a\n\nb\n"
 
     // 3. Attribute and namespace states stop after consecutive whitespace-separated tokens.
     let attr_lines = highlight_blood("@inline pub fn Foo.bar() {}")

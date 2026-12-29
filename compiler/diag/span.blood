@@ -404,12 +404,7 @@ pub fn format_priv_disambiguation(query: str, candidates: Vec<str>) -> str {
 
 /// Byte offset of the next CR or LF, clamped to EOF. Preserve whitespace for compact messages.
 pub fn line_break_from(source: str, offset: u64) -> u64 {
-    let end = source.len()
-    if offset >= end { return end }
-    for i in offset..end {
-        let b = source.byte(i)
-        if b == '\n' || b == '\r' { break i }
-    } else { end }
+    blood.drive_core.source_line_break(source, offset).0
 }
 
 /// The end of the line holding `offset`: the first `\n` or `\r` at or after it, with trailing

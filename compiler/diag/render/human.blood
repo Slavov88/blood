@@ -1582,16 +1582,13 @@ priv fn collect_lines(source: str, start_line: u64, skip_bom: bool) -> Vec<LineS
     let out: Vec<LineSlice> = []
     let line_start: u64 = if skip_bom && blood.drive_core.has_leading_utf8_bom(source) { 3u64 } else { 0u64 }
     let line_num = start_line
-    for i in line_start..source.len() {
-        if source.byte(i) == '\n' {
-            let line_end = if i > line_start && source.byte(i - 1u64) == '\r' { i - 1u64 } else { i }
-            out.push(LineSlice { num: line_num, lo: line_start, hi: line_end })
-            line_start = i + 1u64
-            line_num += 1u64
-        }
+    loop {
+        let (hi, next) = blood.drive_core.source_line_break(source, line_start)
+        out.push(LineSlice { num: line_num, lo: line_start, hi })
+        if hi == source.len() { break }
+        line_start = next
+        line_num += 1u64
     }
-    let tail_end = if source.len() > line_start && source.byte(source.len() - 1u64) == '\r' { source.len() - 1u64 } else { source.len() }
-    out.push(LineSlice { num: line_num, lo: line_start, hi: tail_end })
     out
 }
 
