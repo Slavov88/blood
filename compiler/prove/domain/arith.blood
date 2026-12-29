@@ -276,6 +276,17 @@ priv fn vb_transfer_bin(types: Vec<compiler.BirTypeNode>, f: compiler.BirFunctio
                 }
                 _ => match (dt, ls, rs) {
                     (.Some(Span.Unsigned { bits, .. }), .Some(Span.Unsigned { bits: ba, lo: ll, hi: lh }), .Some(Span.Unsigned { bits: bb, lo: rl, hi: rh })) if ba == bits && bb == bits => {
+                        // Keep the shared root of (a*x + b) + (c*x + d) when the combined
+                        // coefficients and the full result span are exact. Otherwise use the
+                        // usual sum facts; a potentially wrapping add never reaches this arm.
+                        if la.root == ra.root && add_i64(la.scale, ra.scale) is .Some(scale)
+                            && add_i64(la.offset, ra.offset) is .Some(offset) {
+                            let sum = Aff { root: la.root, scale, offset }
+                            if vb_u_span_bits(env.facts, sum, bits) is .Some {
+                                vb_set_reg(mut env, dst, sum)
+                                return
+                            }
+                        }
                         let mu = unsigned_max(bits)
                         if vb_add_gvn_find(env, bits, la, ra) is .Some(prev) {
                             vb_set_reg(mut env, dst, Aff { root: prev, offset: 0 })

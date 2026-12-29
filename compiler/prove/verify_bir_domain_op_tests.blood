@@ -1465,6 +1465,83 @@ test "generalized SubRel slack bound and constant-LHS k - x preserve Infer/Check
     assert vb_sub_rel_add_bound(mut p.sc, e.facts, 32, r_u32, r_u32) is Option.None
 }
 
+/// `if b.len == 3*n && i < n { b[2*i + i + lane] }`, in either operand order.
+priv fn vdop_packed_index(lane: u64, swap: bool, bounds: compiler.Bounds) -> compiler.BirFunction {
+    let (lhs, rhs) = if swap { (2u32, 10u32) } else { (10u32, 2u32) }
+    vdt_fn(
+        [vdt_slot(0, 5), vdt_slot(1, 3), vdt_slot(2, 3)],
+        [3, 3, 3, 3, 3, 1, 1, 1, 0, 3, 3, 3, 3, 3, 2],
+        [
+            vdt_blk(0, [
+                vdt_inst(compiler.BirOp.BufLen { dst: 0, source: compiler.BirBufRead.Place { place: vdt_place(0) } }),
+                vdt_inst(compiler.BirOp.LoadPlace { dst: 1, place: vdt_place(1) }),
+                vdt_inst(compiler.BirOp.LoadPlace { dst: 2, place: vdt_place(2) }),
+                vdt_u64(3, 3),
+                vdt_inst(compiler.BirOp.Binary { dst: 4, operand_ty: 3, op: .IntMulChecked, lhs: 1, rhs: 3 }),
+                vdt_inst(compiler.BirOp.Binary { dst: 5, operand_ty: 3, op: .Eq, lhs: 0, rhs: 4 }),
+                vdt_inst(compiler.BirOp.Binary { dst: 6, operand_ty: 3, op: .Lt, lhs: 2, rhs: 1 }),
+                vdt_inst(compiler.BirOp.Binary { dst: 7, operand_ty: 1, op: .BitAnd, lhs: 5, rhs: 6 }),
+                vdt_unit(8),
+            ], compiler.BirTerminator.Branch { cond: 7, then_bb: 1, else_bb: 2, weights: .None }),
+            vdt_blk(1, [
+                vdt_u64(9, 2),
+                vdt_inst(compiler.BirOp.Binary { dst: 10, operand_ty: 3, op: .IntMulChecked, lhs: 9, rhs: 2 }),
+                vdt_inst(compiler.BirOp.Binary { dst: 11, operand_ty: 3, op: .IntAddChecked, lhs, rhs }),
+                vdt_u64(12, lane),
+                vdt_inst(compiler.BirOp.Binary { dst: 13, operand_ty: 3, op: .IntAddChecked, lhs: 11, rhs: 12 }),
+                vdt_inst(compiler.BirOp.BufGet { dst: 14, source: compiler.BirBufRead.Place { place: vdt_place(0) }, index: 13, bounds, take: false }),
+            ], compiler.BirTerminator.Return { value: 8, origin: .None }),
+            vdt_blk(2, [], compiler.BirTerminator.Return { value: 8, origin: .None }),
+        ],
+    )
+}
+
+test "same-root unsigned addition proves exactly the three packed lanes in Infer and Check (#11621)" {
+    let types = vdt_types()
+    for swap in [false, true] {
+        for lane in 0..3 {
+            let inf = infer_bir(types, vdop_packed_index(lane, swap, .Checked))
+            assert inf.blocks[1].insts[5].op is compiler.BirOp.BufGet { bounds: compiler.Bounds.Proved, .. }
+            verify_proved_unit(types, inf)?
+        }
+        let past = infer_bir(types, vdop_packed_index(3, swap, .Checked))
+        assert past.blocks[1].insts[5].op is compiler.BirOp.BufGet { bounds: compiler.Bounds.Checked, .. }
+        assert vdt_site(vdt_err(types, vdop_packed_index(3, swap, .Proved))) is .Some(ProofSite.IndexBounds)
+    }
+}
+
+test "same-root unsigned addition preserves offsets and falls back on overflow or distinct roots" {
+    let types = vdt_types()
+    let pool = bir_pool_new()
+    let env = vdop_env(3, 0)
+    let wide = vdt_fn([], [3, 3, 3], [])
+    let x = vb_mint(mut pool, mut env, .Some(Span.Unsigned { bits: 64, lo: 0, hi: 1 }))
+    // These sums fit u64 but their coefficients cannot be represented in Aff.
+    for (scale, offset) in [(std.i64.MAX, 0i64), (1i64, std.i64.MAX)] {
+        vb_set_reg(mut env, 0, Aff { root: x, scale, offset })
+        vb_set_reg(mut env, 1, Aff { root: x, scale: 1, offset: 1 })
+        vb_transfer_bin(types, wide, mut pool, mut env, 2, 3, .IntAddChecked, 0, 1)
+        assert vb_reg(env, 2) is .Some(sum) && sum.root != x
+    }
+    let z = vb_mint(mut pool, mut env, .Some(Span.Unsigned { bits: 64, lo: 1, hi: 10 }))
+    vb_set_reg(mut env, 0, Aff { root: z, scale: 2, offset: -1 })
+    vb_set_reg(mut env, 1, Aff { root: z, scale: 1, offset: 3 })
+    vb_transfer_bin(types, wide, mut pool, mut env, 2, 3, .IntAddNoWrap, 0, 1)
+    assert vb_reg(env, 2) is .Some(exact) && exact == Aff { root: z, scale: 3, offset: 2 }
+    vb_set_reg(mut env, 1, Aff { root: x, scale: 1, offset: 3 })
+    vb_transfer_bin(types, wide, mut pool, mut env, 2, 3, .IntAddChecked, 0, 1)
+    assert vb_reg(env, 2) is .Some(other) && other.root != x && other.root != z
+
+    let narrow = vdt_fn([], [2, 2, 2], [])
+    let y = vb_mint(mut pool, mut env, .Some(Span.Unsigned { bits: 8, lo: 0, hi: 100 }))
+    vb_set_reg(mut env, 0, Aff { root: y, scale: 2, offset: 0 })
+    vb_set_reg(mut env, 1, Aff { root: y, scale: 1, offset: 0 })
+    for op in [compiler.BirBinOp.IntAddWrap, compiler.BirBinOp.IntAddChecked] {
+        vb_transfer_bin(types, narrow, mut pool, mut env, 2, 2, op, 0, 1)
+        assert vb_reg(env, 2) is .Some(sum) && sum.root != y
+    }
+}
+
 /// `let len = n * stride; if t < n && i < lim && b.len == len { b[t * stride + i] }` (or `i + t * stride`).
 priv fn vdop_scaled_add_fn(stride: u64, lim: u64, comm: bool, add_op: compiler.BirBinOp, bnd: compiler.Bounds) -> compiler.BirFunction {
     let lhs = if comm { 2u32 } else { 7u32 }
