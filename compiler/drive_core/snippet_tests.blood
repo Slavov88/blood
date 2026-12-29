@@ -101,7 +101,19 @@ test "snippet: CRLF caret on CR or LF and spans ending at CRLF stay on the prior
     assert blood.diag.render_snippet_lines("u", eof_crlf, 3, 3, 1, 1, "lf", blood.diag.SnippetLayout {}) == " --> u:1:3\n  |\n1 | ab\n  |   ^ lf"
     assert blood.diag.render_snippet_lines("u", eof_crlf, 0, 4, 1, 1, "all", blood.diag.SnippetLayout {}) == " --> u:1:1\n  |\n1 | ab\n  | ^^ all"
     assert blood.diag.render_snippet_lines("u", eof_crlf, 4, 4, 1, 1, "eof", blood.diag.SnippetLayout {}) == " --> u:2:1\n  |\n2 |\n  | ^ eof"
-    assert blood.diag.render_snippet_lines("u", "ab\rcd", 2, 3, 1, 1, "cr", blood.diag.SnippetLayout {}) == " --> u:1:3\n  |\n1 | ab\rcd\n  |   ^ cr"
+    assert blood.diag.render_snippet_lines("u", "ab\rcd", 2, 3, 1, 1, "cr", blood.diag.SnippetLayout {}) == trail_cr
+}
+
+test "snippet: lone CR resets the anchored column and splits excerpts like LF (#10986)" {
+    let src = "é\r\r\n  x\ry\n"
+    let lf = "é\n\n  x\ny\n"
+    assert byte_to_line_col_at(src, 3, 4, 8) == LineCol { line: 5, col: 1 }
+    assert byte_to_line_col_at(src, 4, 4, 8) == LineCol { line: 5, col: 1 }
+    assert byte_to_line_col_at(src, 7, 4, 8) == LineCol { line: 6, col: 3 }
+    let layout = blood.diag.SnippetLayout { before: 2, after: 1 }
+    assert blood.diag.render_snippet_lines("u", src, 7, 10, 4, 8, "here", layout)
+        == blood.diag.render_snippet_lines("u", lf, 6, 9, 4, 8, "here", layout)
+    assert blood.diag.render_snippet_lines("u", "ab\r", 3, 3, 1, 1, "eof", blood.diag.SnippetLayout {}) == " --> u:2:1\n  |\n2 |\n  | ^ eof"
 }
 
 test "snippet: byte_to_line_col skips CRLF carriage returns alongside multi-byte scalars" {
@@ -126,8 +138,7 @@ test "snippet: byte_to_line_col skips CRLF carriage returns alongside multi-byte
     assert byte_to_line_col_at(crlf_slice, 14, 2, 4) == LineCol { line: 3, col: 3 }
     assert byte_to_line_col_at(crlf_slice, 15, 2, 4) == LineCol { line: 4, col: 1 }
 
-    // A bare '\r' not followed by '\n' counts as one scalar (matches `fb_line_col`).
-    assert byte_to_line_col("é\rx", 3) == LineCol { line: 1, col: 3 }
+    assert byte_to_line_col("é\rx", 3) == LineCol { line: 2, col: 1 }
 }
 
 test "snippet: leading UTF-8 BOM keeps line 1 and line 2 columns and carets identical to BOM-free text (#994)" {

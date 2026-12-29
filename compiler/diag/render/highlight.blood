@@ -552,41 +552,24 @@ priv fn hl_lex_into(mut out: Vec<StyledSpan>, src: str, base: u64, end: u64, hol
     }
 }
 
-priv fn hl_rest_is_lf_or_eof(spans: Vec<StyledSpan>, from: u64) -> bool {
-    for j in from..spans.len() {
-        if spans[j].text.len() > 0u64 {
-            return spans[j].text.byte(0u64) == '\n'
-        }
-    }
-    true
-}
-
-/// Split a flat span list on `\n`, stripping `\r` before `\n` (and trailing `\r` at EOF) while
-/// preserving mid-line bare `\r`.
+/// Split at source line breaks, counting a CRLF split between styled spans only once.
 priv fn hl_split_lines(spans: Vec<StyledSpan>) -> Vec<StyledLine> {
     let lines: Vec<StyledLine> = [StyledLine.empty()]
-    for si in 0u64..spans.len() {
-        let t = spans[si].text
-        let style = spans[si].style
-        let pos: u64 = 0u64
+    let after_cr = false
+    for span in spans {
+        let t = span.text
+        if t.len() == 0 { continue }
+        let pos: u64 = if after_cr && t.byte(0) == '\n' { 1 } else { 0 }
+        after_cr = t.byte(t.len() - 1) == '\r'
         while pos < t.len() {
-            let nl = std.text.find_byte_in(t, pos, t.len(), '\n')
-            let ends_with_cr = nl > pos && t.byte(nl - 1u64) == '\r'
-            let seg_end = if ends_with_cr && (nl < t.len() || hl_rest_is_lf_or_eof(spans, si + 1u64)) {
-                nl - 1u64
-            } else {
-                nl
-            }
-            if seg_end > pos {
+            let (hi, next) = blood.drive_core.source_line_break(t, pos)
+            if hi > pos {
                 let last = lines.len() - 1u64
-                lines[last].push(t[pos..seg_end].clone(), style)
+                lines[last].push(t[pos..hi].clone(), span.style)
             }
-            if nl < t.len() {
-                lines.push(StyledLine.empty())
-                pos = nl + 1u64
-            } else {
-                break
-            }
+            if hi == t.len() { break }
+            lines.push(StyledLine.empty())
+            pos = next
         }
     }
     lines
